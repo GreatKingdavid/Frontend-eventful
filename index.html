@@ -16,11 +16,12 @@
   </div>
 </header>
 
-<!-- API base URL config, in case the backend runs somewhere other than localhost:4000 -->
+<!-- API base URL config: defaults to local or deployed backend automatically, but overridable -->
 <div class="api-config">
   API base URL:
-  <input id="apiBaseInput" value="https://third-semester-exam-eventful.onrender.com" />
+  <input id="apiBaseInput" value="" />
   <button id="apiBaseSaveBtn">Save</button>
+  <button id="apiBaseResetBtn">Reset to default</button>
 </div>
 
 <main id="app">

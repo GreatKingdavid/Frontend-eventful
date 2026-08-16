@@ -1,9 +1,30 @@
 // ===================== STATE =====================
-let API_BASE = localStorage.getItem("eventful_api_base") || "https://third-semester-exam-eventful.onrender.com";
+// Default depends on where THIS page is running: if you're testing locally,
+// default to your local backend; if deployed, default to the deployed backend.
+// Still fully overridable via the input field below, and saved in localStorage.
+const DEFAULT_API_BASE =
+  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? "http://localhost:4000"
+    : "https://third-semester-exam-eventful.onrender.com";
+
+let API_BASE = localStorage.getItem("eventful_api_base") || DEFAULT_API_BASE;
 let token = localStorage.getItem("eventful_token") || null;
 let currentUser = JSON.parse(localStorage.getItem("eventful_user") || "null");
 
 document.getElementById("apiBaseInput").value = API_BASE;
+
+document.getElementById("apiBaseSaveBtn").addEventListener("click", () => {
+  API_BASE = document.getElementById("apiBaseInput").value.trim();
+  localStorage.setItem("eventful_api_base", API_BASE);
+  alert("API base URL updated to " + API_BASE);
+});
+
+document.getElementById("apiBaseResetBtn").addEventListener("click", () => {
+  localStorage.removeItem("eventful_api_base");
+  API_BASE = DEFAULT_API_BASE;
+  document.getElementById("apiBaseInput").value = API_BASE;
+  alert("API base URL reset to default: " + API_BASE);
+});
 
 // ===================== HELPERS =====================
 async function api(path, { method = "GET", body, auth = true } = {}) {
@@ -55,12 +76,6 @@ document.querySelectorAll(".tabs").forEach((tabsEl) => {
     if (tab === "analyticsTab") { loadGlobalStats(); loadAnalyticsEventOptions(); }
     if (tab === "paymentsTab") loadPayments();
   });
-});
-
-document.getElementById("apiBaseSaveBtn").addEventListener("click", () => {
-  API_BASE = document.getElementById("apiBaseInput").value.trim();
-  localStorage.setItem("eventful_api_base", API_BASE);
-  alert("API base URL updated to " + API_BASE);
 });
 
 // ===================== AUTH =====================
