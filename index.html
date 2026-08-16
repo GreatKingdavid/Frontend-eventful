@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Eventful</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <h1>Eventful</h1>
+  <div id="userInfo" class="hidden">
+    <span id="userLabel"></span>
+    <button id="logoutBtn">Log out</button>
+  </div>
+</header>
+
+<!-- API base URL config, in case the backend runs somewhere other than localhost:4000 -->
+<div class="api-config">
+  API base URL:
+  <input id="apiBaseInput" value="http://localhost:4000" />
+  <button id="apiBaseSaveBtn">Save</button>
+</div>
+
+<main id="app">
+
+  <!-- ===== AUTH SECTION ===== -->
+  <section id="authSection">
+    <div class="tabs">
+      <button class="tabBtn active" data-tab="loginTab">Log in</button>
+      <button class="tabBtn" data-tab="registerTab">Register</button>
+    </div>
+
+    <div id="loginTab" class="tabPane active">
+      <h2>Log in</h2>
+      <form id="loginForm">
+        <input type="email" name="email" placeholder="Email" required />
+        <input type="password" name="password" placeholder="Password" required />
+        <button type="submit">Log in</button>
+      </form>
+    </div>
+
+    <div id="registerTab" class="tabPane">
+      <h2>Register</h2>
+      <form id="registerForm">
+        <input type="text" name="name" placeholder="Full name" required />
+        <input type="email" name="email" placeholder="Email" required />
+        <input type="password" name="password" placeholder="Password (min 6 chars)" required />
+        <label><input type="radio" name="role" value="EVENTEE" checked /> I want to attend events</label>
+        <label><input type="radio" name="role" value="CREATOR" /> I want to create events</label>
+        <button type="submit">Register</button>
+      </form>
+    </div>
+
+    <p id="authMessage" class="message"></p>
+  </section>
+
+  <!-- ===== EVENTEE DASHBOARD ===== -->
+  <section id="eventeeSection" class="hidden">
+    <div class="tabs">
+      <button class="tabBtn active" data-tab="browseTab">Browse events</button>
+      <button class="tabBtn" data-tab="myTicketsTab">My tickets</button>
+      <button class="tabBtn" data-tab="myRemindersTab">My reminders</button>
+    </div>
+
+    <div id="browseTab" class="tabPane active">
+      <h2>All events</h2>
+      <div id="eventsList" class="cardGrid"></div>
+    </div>
+
+    <div id="myTicketsTab" class="tabPane">
+      <h2>My tickets</h2>
+      <button id="refreshTicketsBtn">Refresh</button>
+      <div id="ticketsList" class="cardGrid"></div>
+    </div>
+
+    <div id="myRemindersTab" class="tabPane">
+      <h2>My reminders</h2>
+      <button id="refreshRemindersBtn">Refresh</button>
+      <div id="remindersList" class="cardGrid"></div>
+    </div>
+  </section>
+
+  <!-- ===== CREATOR DASHBOARD ===== -->
+  <section id="creatorSection" class="hidden">
+    <div class="tabs">
+      <button class="tabBtn active" data-tab="myEventsTab">My events</button>
+      <button class="tabBtn" data-tab="createEventTab">Create event</button>
+      <button class="tabBtn" data-tab="scanTab">Scan ticket</button>
+      <button class="tabBtn" data-tab="analyticsTab">Analytics</button>
+      <button class="tabBtn" data-tab="paymentsTab">Payments</button>
+    </div>
+
+    <div id="myEventsTab" class="tabPane active">
+      <h2>Events I created</h2>
+      <div id="myEventsList" class="cardGrid"></div>
+    </div>
+
+    <div id="createEventTab" class="tabPane">
+      <h2>Create a new event</h2>
+      <form id="createEventForm">
+        <input type="text" name="title" placeholder="Event title" required />
+        <textarea name="description" placeholder="Description" required></textarea>
+        <input type="text" name="location" placeholder="Location" required />
+        <input type="datetime-local" name="date" required />
+        <input type="number" name="price" placeholder="Price (NGN, 0 for free)" min="0" step="1" required />
+        <input type="number" name="capacity" placeholder="Capacity (optional)" min="1" />
+        <label>
+          Default reminder for attendees (optional):
+          <select name="defaultReminderMinutesBefore">
+            <option value="">None</option>
+            <option value="15">15 minutes before</option>
+            <option value="60">1 hour before</option>
+            <option value="1440">1 day before</option>
+            <option value="10080">1 week before</option>
+          </select>
+        </label>
+        <button type="submit">Create event</button>
+      </form>
+      <p id="createEventMessage" class="message"></p>
+    </div>
+
+    <div id="scanTab" class="tabPane">
+      <h2>Scan a ticket QR code</h2>
+      <form id="scanForm">
+        <select id="scanEventSelect" name="eventId" required></select>
+        <textarea name="qrCodeData" placeholder="Paste scanned QR code data here" required></textarea>
+        <button type="submit">Verify ticket</button>
+      </form>
+      <p id="scanMessage" class="message"></p>
+    </div>
+
+    <div id="analyticsTab" class="tabPane">
+      <h2>Analytics</h2>
+      <button id="refreshAnalyticsBtn">Refresh global stats</button>
+      <div id="globalStats" class="statsGrid"></div>
+
+      <h3>Per-event stats</h3>
+      <select id="analyticsEventSelect"></select>
+      <button id="loadEventStatsBtn">Load</button>
+      <div id="eventStats" class="statsGrid"></div>
+    </div>
+
+    <div id="paymentsTab" class="tabPane">
+      <h2>Payments received</h2>
+      <button id="refreshPaymentsBtn">Refresh</button>
+      <table id="paymentsTable">
+        <thead>
+          <tr><th>Event</th><th>Payer</th><th>Amount</th><th>Status</th><th>Reference</th><th>Paid at</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<!-- Modal for viewing an event's details / buying a ticket / setting a reminder -->
+<div id="eventModal" class="modal hidden">
+  <div class="modalContent">
+    <button id="closeModalBtn" class="closeBtn">&times;</button>
+    <div id="eventModalBody"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
