@@ -16,13 +16,19 @@
   </div>
 </header>
 
-<!-- API base URL config: defaults to local or deployed backend automatically, but overridable -->
-<div class="api-config">
+<!-- API base URL config: hidden in production, only shown when running on localhost (see inline script below) -->
+<div id="apiConfigSection" class="api-config hidden">
   API base URL:
   <input id="apiBaseInput" value="" />
   <button id="apiBaseSaveBtn">Save</button>
   <button id="apiBaseResetBtn">Reset to default</button>
 </div>
+<script>
+  // Only reveal the API base override in local dev — never in the deployed/production build.
+  if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+    document.getElementById("apiConfigSection")?.classList.remove("hidden");
+  }
+</script>
 
 <main id="app">
 
@@ -73,6 +79,7 @@
     <div id="myTicketsTab" class="tabPane">
       <h2>My tickets</h2>
       <button id="refreshTicketsBtn">Refresh</button>
+      <p id="ticketsMessage" class="message"></p>
       <div id="ticketsList" class="cardGrid"></div>
     </div>
 

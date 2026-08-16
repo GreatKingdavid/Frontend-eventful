@@ -1,527 +1,2168 @@
-// ===================== STATE =====================
-// Default depends on where THIS page is running: if you're testing locally,
-// default to your local backend; if deployed, default to the deployed backend.
-// Still fully overridable via the input field below, and saved in localStorage.
-const DEFAULT_API_BASE =
-  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://localhost:4000"
-    : "https://third-semester-exam-eventful.onrender.com";
+// ============================================================
+// EVENTFUL FRONTEND
+// Production-oriented frontend client
+// ============================================================
 
-let API_BASE = localStorage.getItem("eventful_api_base") || DEFAULT_API_BASE;
-let token = localStorage.getItem("eventful_token") || null;
-let currentUser = JSON.parse(localStorage.getItem("eventful_user") || "null");
+// ============================================================
+// CONFIGURATION
+// ============================================================
 
-document.getElementById("apiBaseInput").value = API_BASE;
+const LOCAL_API_BASE = "http://localhost:4000";
+const PRODUCTION_API_BASE =
+  "https://third-semester-exam-eventful.onrender.com";
 
-document.getElementById("apiBaseSaveBtn").addEventListener("click", () => {
-  API_BASE = document.getElementById("apiBaseInput").value.trim();
-  localStorage.setItem("eventful_api_base", API_BASE);
-  alert("API base URL updated to " + API_BASE);
-});
+const isLocalhost =
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1";
 
-document.getElementById("apiBaseResetBtn").addEventListener("click", () => {
-  localStorage.removeItem("eventful_api_base");
-  API_BASE = DEFAULT_API_BASE;
-  document.getElementById("apiBaseInput").value = API_BASE;
-  alert("API base URL reset to default: " + API_BASE);
-});
+const DEFAULT_API_BASE = isLocalhost
+  ? LOCAL_API_BASE
+  : PRODUCTION_API_BASE;
 
-// ===================== HELPERS =====================
-async function api(path, { method = "GET", body, auth = true } = {}) {
-  const headers = { "Content-Type": "application/json" };
-  if (auth && token) headers["Authorization"] = `Bearer ${token}`;
+const API_TIMEOUT_MS = 15000;
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+const STORAGE_KEYS = {
+  API_BASE: "eventful_api_base",
+  TOKEN: "eventful_token",
+  USER: "eventful_user",
+};
 
-  const isJson = res.headers.get("content-type")?.includes("application/json");
-  const data = isJson ? await res.json() : null;
+// ============================================================
+// STATE
+// ============================================================
 
-  if (!res.ok) {
-    throw new Error(data?.message || `Request failed (${res.status})`);
+function normalizeApiBase(value) {
+  if (!value) return DEFAULT_API_BASE;
+
+  const trimmed = value.trim().replace(/\/+$/, "");
+
+  try {
+    const url = new URL(trimmed);
+
+    if (!["http:", "https:"].includes(url.protocol)) {
+      throw new Error("API URL must use HTTP or HTTPS.");
+    }
+
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return DEFAULT_API_BASE;
   }
-  return data;
 }
 
-function showMessage(elId, text, type = "success") {
-  const el = document.getElementById(elId);
-  el.textContent = text;
-  el.className = `message ${type}`;
+let API_BASE = normalizeApiBase(
+  localStorage.getItem(STORAGE_KEYS.API_BASE)
+);
+
+let token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+
+function loadStoredUser() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.USER);
+
+    if (!raw) return null;
+
+    return JSON.parse(raw);
+  } catch {
+    localStorage.removeItem(STORAGE_KEYS.USER);
+    return null;
+  }
 }
 
-function formatDate(iso) {
-  return new Date(iso).toLocaleString();
+let currentUser = loadStoredUser();
+
+// ============================================================
+// DOM HELPERS
+// ============================================================
+
+function getElement(id) {
+  const element = document.getElementById(id);
+
+  if (!element) {
+    console.warn(`Element #${id} was not found.`);
+  }
+
+  return element;
 }
 
-function switchTab(container, tabId) {
-  container.querySelectorAll(".tabBtn").forEach((b) => b.classList.remove("active"));
-  container.querySelectorAll(".tabPane").forEach((p) => p.classList.remove("active"));
-  container.querySelector(`[data-tab="${tabId}"]`).classList.add("active");
-  document.getElementById(tabId).classList.add("active");
+function setText(element, value) {
+  if (!element) return;
+
+  element.textContent =
+    value === null || value === undefined ? "" : String(value);
 }
 
-document.querySelectorAll(".tabs").forEach((tabsEl) => {
-  tabsEl.addEventListener("click", (e) => {
-    if (!e.target.classList.contains("tabBtn")) return;
-    switchTab(tabsEl, e.target.dataset.tab);
-    // lazy-load data when a tab is opened
-    const tab = e.target.dataset.tab;
-    if (tab === "myTicketsTab") loadMyTickets();
-    if (tab === "myRemindersTab") loadMyReminders();
-    if (tab === "myEventsTab") loadMyEvents();
-    if (tab === "scanTab") loadScanEventOptions();
-    if (tab === "analyticsTab") { loadGlobalStats(); loadAnalyticsEventOptions(); }
-    if (tab === "paymentsTab") loadPayments();
+function clearElement(element) {
+  if (!element) return;
+
+  while (element.firstChild) {
+    element.removeChild(element.firstChild);
+  }
+}
+
+function createElement(tag, {
+  className,
+  text,
+  attributes = {},
+} = {}) {
+  const element = document.createElement(tag);
+
+  if (className) {
+    element.className = className;
+  }
+
+  if (text !== undefined) {
+    element.textContent = text;
+  }
+
+  Object.entries(attributes).forEach(([name, value]) => {
+    if (value !== null && value !== undefined) {
+      element.setAttribute(name, String(value));
+    }
   });
-});
 
-// ===================== AUTH =====================
-function renderAuthState() {
-  const authSection = document.getElementById("authSection");
-  const eventeeSection = document.getElementById("eventeeSection");
-  const creatorSection = document.getElementById("creatorSection");
-  const userInfo = document.getElementById("userInfo");
+  return element;
+}
 
-  if (!token || !currentUser) {
-    authSection.classList.remove("hidden");
-    eventeeSection.classList.add("hidden");
-    creatorSection.classList.add("hidden");
-    userInfo.classList.add("hidden");
+function showMessage(elementId, text, type = "success") {
+  const element = getElement(elementId);
+
+  if (!element) return;
+
+  element.textContent = text;
+  element.className = `message ${type}`;
+}
+
+function showLoading(element, text = "Loading...") {
+  if (!element) return;
+
+  clearElement(element);
+
+  element.appendChild(
+    createElement("p", {
+      className: "loading",
+      text,
+    })
+  );
+}
+
+function showError(element, error) {
+  if (!element) return;
+
+  clearElement(element);
+
+  element.appendChild(
+    createElement("p", {
+      className: "message error",
+      text: getErrorMessage(error),
+    })
+  );
+}
+
+function getErrorMessage(error) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return "Something went wrong.";
+}
+
+// ============================================================
+// STORAGE
+// ============================================================
+
+function saveAuth(tokenValue, user) {
+  token = tokenValue;
+  currentUser = user;
+
+  if (tokenValue) {
+    localStorage.setItem(STORAGE_KEYS.TOKEN, tokenValue);
+  }
+
+  if (user) {
+    localStorage.setItem(
+      STORAGE_KEYS.USER,
+      JSON.stringify(user)
+    );
+  }
+}
+
+function clearAuth() {
+  token = null;
+  currentUser = null;
+
+  localStorage.removeItem(STORAGE_KEYS.TOKEN);
+  localStorage.removeItem(STORAGE_KEYS.USER);
+}
+
+function logout() {
+  clearAuth();
+  renderAuthState();
+}
+
+// ============================================================
+// API BASE CONFIGURATION
+// ============================================================
+
+const apiBaseInput = getElement("apiBaseInput");
+const apiBaseSaveBtn = getElement("apiBaseSaveBtn");
+const apiBaseResetBtn = getElement("apiBaseResetBtn");
+
+if (apiBaseInput) {
+  apiBaseInput.value = API_BASE;
+}
+
+apiBaseSaveBtn?.addEventListener("click", () => {
+  const value = apiBaseInput?.value?.trim();
+
+  if (!value) {
+    alert("API base URL cannot be empty.");
     return;
   }
 
-  authSection.classList.add("hidden");
-  userInfo.classList.remove("hidden");
-  document.getElementById("userLabel").textContent = `${currentUser.name} (${currentUser.role})`;
+  try {
+    const url = new URL(value);
 
-  if (currentUser.role === "EVENTEE") {
-    eventeeSection.classList.remove("hidden");
-    creatorSection.classList.add("hidden");
-    loadEvents();
+    if (!["http:", "https:"].includes(url.protocol)) {
+      throw new Error();
+    }
+
+    API_BASE = normalizeApiBase(value);
+
+    localStorage.setItem(
+      STORAGE_KEYS.API_BASE,
+      API_BASE
+    );
+
+    if (apiBaseInput) {
+      apiBaseInput.value = API_BASE;
+    }
+
+    alert(`API base URL updated to ${API_BASE}`);
+  } catch {
+    alert("Please enter a valid HTTP or HTTPS URL.");
+  }
+});
+
+apiBaseResetBtn?.addEventListener("click", () => {
+  localStorage.removeItem(STORAGE_KEYS.API_BASE);
+
+  API_BASE = DEFAULT_API_BASE;
+
+  if (apiBaseInput) {
+    apiBaseInput.value = API_BASE;
+  }
+
+  alert(`API base URL reset to ${API_BASE}`);
+});
+
+// ============================================================
+// API CLIENT
+// ============================================================
+
+async function api(
+  path,
+  {
+    method = "GET",
+    body,
+    auth = true,
+    timeout = API_TIMEOUT_MS,
+  } = {}
+) {
+  const controller = new AbortController();
+
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    timeout
+  );
+
+  const headers = {
+    Accept: "application/json",
+  };
+
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  if (auth && token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined
+        ? JSON.stringify(body)
+        : undefined,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        "The request timed out. Please try again."
+      );
+    }
+
+    throw new Error(
+      "Unable to connect to the server. Please check your connection."
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  const contentType =
+    response.headers.get("content-type") || "";
+
+  let data = null;
+
+  if (contentType.includes("application/json")) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
   } else {
-    creatorSection.classList.remove("hidden");
-    eventeeSection.classList.add("hidden");
-    loadMyEvents();
+    try {
+      const text = await response.text();
+
+      data = text ? { message: text } : null;
+    } catch {
+      data = null;
+    }
+  }
+
+  // Authentication expired/invalid.
+  if (response.status === 401) {
+    clearAuth();
+    renderAuthState();
+
+    throw new Error(
+      data?.message ||
+      "Your session has expired. Please log in again."
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data?.message ||
+      data?.error ||
+      `Request failed (${response.status})`
+    );
+  }
+
+  return data;
+}
+
+// ============================================================
+// GENERAL HELPERS
+// ============================================================
+
+function formatDate(value) {
+  if (!value) return "Unknown date";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Invalid date";
+  }
+
+  return date.toLocaleString();
+}
+
+function formatMoney(value, currency = "NGN") {
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount)) {
+    return `${currency} 0`;
+  }
+
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency,
+  }).format(amount);
+}
+
+function createBadge(text) {
+  return createElement("span", {
+    className: `badge ${String(text || "").toUpperCase()}`,
+    text: text || "",
+  });
+}
+
+function isValidExternalUrl(value) {
+  try {
+    const url = new URL(value);
+
+    return ["http:", "https:"].includes(url.protocol);
+  } catch {
+    return false;
   }
 }
 
-document.getElementById("loginForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  try {
-    const data = await api("/api/auth/login", {
-      method: "POST",
-      auth: false,
-      body: { email: form.get("email"), password: form.get("password") },
-    });
-    token = data.token;
-    currentUser = data.user;
-    localStorage.setItem("eventful_token", token);
-    localStorage.setItem("eventful_user", JSON.stringify(currentUser));
-    showMessage("authMessage", "Logged in!", "success");
-    renderAuthState();
-  } catch (err) {
-    showMessage("authMessage", err.message, "error");
+function createExternalLink(text, url) {
+  if (!isValidExternalUrl(url)) {
+    return null;
   }
-});
 
-document.getElementById("registerForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  try {
-    const data = await api("/api/auth/register", {
-      method: "POST",
-      auth: false,
-      body: {
-        name: form.get("name"),
-        email: form.get("email"),
-        password: form.get("password"),
-        role: form.get("role"),
-      },
-    });
-    token = data.token;
-    currentUser = data.user;
-    localStorage.setItem("eventful_token", token);
-    localStorage.setItem("eventful_user", JSON.stringify(currentUser));
-    showMessage("authMessage", "Registered and logged in!", "success");
-    renderAuthState();
-  } catch (err) {
-    showMessage("authMessage", err.message, "error");
+  return createElement("a", {
+    text,
+    attributes: {
+      href: url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+  });
+}
+
+function setButtonLoading(button, loading, loadingText = "Loading...") {
+  if (!button) return;
+
+  if (loading) {
+    button.dataset.originalText =
+      button.textContent;
+
+    button.disabled = true;
+    button.textContent = loadingText;
+  } else {
+    button.disabled = false;
+
+    if (button.dataset.originalText) {
+      button.textContent =
+        button.dataset.originalText;
+
+      delete button.dataset.originalText;
+    }
   }
+}
+
+// ============================================================
+// TABS
+// ============================================================
+
+function switchTab(container, tabId) {
+  if (!container) return;
+
+  container
+    .querySelectorAll(".tabBtn")
+    .forEach((button) => {
+      button.classList.remove("active");
+    });
+
+  container
+    .querySelectorAll(".tabPane")
+    .forEach((pane) => {
+      pane.classList.remove("active");
+    });
+
+  const button =
+    container.querySelector(`[data-tab="${tabId}"]`);
+
+  const pane =
+    document.getElementById(tabId);
+
+  button?.classList.add("active");
+  pane?.classList.add("active");
+}
+
+document.querySelectorAll(".tabs").forEach((tabsElement) => {
+  tabsElement.addEventListener("click", (event) => {
+    const button = event.target.closest(".tabBtn");
+
+    if (!button || !tabsElement.contains(button)) {
+      return;
+    }
+
+    const tab = button.dataset.tab;
+
+    switchTab(tabsElement, tab);
+
+    switch (tab) {
+      case "myTicketsTab":
+        loadMyTickets();
+        break;
+
+      case "myRemindersTab":
+        loadMyReminders();
+        break;
+
+      case "myEventsTab":
+        loadMyEvents();
+        break;
+
+      case "scanTab":
+        loadScanEventOptions();
+        break;
+
+      case "analyticsTab":
+        loadGlobalStats();
+        loadAnalyticsEventOptions();
+        break;
+
+      case "paymentsTab":
+        loadPayments();
+        break;
+    }
+  });
 });
 
-document.getElementById("logoutBtn").addEventListener("click", () => {
-  token = null;
-  currentUser = null;
-  localStorage.removeItem("eventful_token");
-  localStorage.removeItem("eventful_user");
-  renderAuthState();
-});
+// ============================================================
+// AUTH
+// ============================================================
 
-// ===================== EVENTEE: BROWSE EVENTS =====================
+function renderAuthState() {
+  const authSection = getElement("authSection");
+  const eventeeSection = getElement("eventeeSection");
+  const creatorSection = getElement("creatorSection");
+  const userInfo = getElement("userInfo");
+
+  if (!token || !currentUser) {
+    authSection?.classList.remove("hidden");
+    eventeeSection?.classList.add("hidden");
+    creatorSection?.classList.add("hidden");
+    userInfo?.classList.add("hidden");
+
+    return;
+  }
+
+  authSection?.classList.add("hidden");
+  userInfo?.classList.remove("hidden");
+
+  setText(
+    getElement("userLabel"),
+    `${currentUser.name} (${currentUser.role})`
+  );
+
+  switch (currentUser.role) {
+    case "EVENTEE":
+      eventeeSection?.classList.remove("hidden");
+      creatorSection?.classList.add("hidden");
+      loadEvents();
+      break;
+
+    case "CREATOR":
+      creatorSection?.classList.remove("hidden");
+      eventeeSection?.classList.add("hidden");
+      loadMyEvents();
+      break;
+
+    default:
+      console.error(
+        "Unsupported user role:",
+        currentUser.role
+      );
+
+      clearAuth();
+      authSection?.classList.remove("hidden");
+      eventeeSection?.classList.add("hidden");
+      creatorSection?.classList.add("hidden");
+      userInfo?.classList.add("hidden");
+  }
+}
+
+getElement("loginForm")?.addEventListener(
+  "submit",
+  async (event) => {
+    event.preventDefault();
+
+    const form = new FormData(event.target);
+    const submitButton =
+      event.target.querySelector("button[type='submit']");
+
+    setButtonLoading(
+      submitButton,
+      true,
+      "Logging in..."
+    );
+
+    try {
+      const data = await api("/api/auth/login", {
+        method: "POST",
+        auth: false,
+        body: {
+          email: String(form.get("email") || "").trim(),
+          password: String(form.get("password") || ""),
+        },
+      });
+
+      if (!data?.token || !data?.user) {
+        throw new Error(
+          "Invalid login response from server."
+        );
+      }
+
+      saveAuth(data.token, data.user);
+
+      showMessage(
+        "authMessage",
+        "Logged in successfully.",
+        "success"
+      );
+
+      event.target.reset();
+
+      renderAuthState();
+    } catch (error) {
+      showMessage(
+        "authMessage",
+        getErrorMessage(error),
+        "error"
+      );
+    } finally {
+      setButtonLoading(submitButton, false);
+    }
+  }
+);
+
+getElement("registerForm")?.addEventListener(
+  "submit",
+  async (event) => {
+    event.preventDefault();
+
+    const form = new FormData(event.target);
+    const submitButton =
+      event.target.querySelector("button[type='submit']");
+
+    setButtonLoading(
+      submitButton,
+      true,
+      "Creating account..."
+    );
+
+    try {
+      const data = await api("/api/auth/register", {
+        method: "POST",
+        auth: false,
+        body: {
+          name: String(form.get("name") || "").trim(),
+          email: String(form.get("email") || "")
+            .trim()
+            .toLowerCase(),
+          password: String(form.get("password") || ""),
+          role: form.get("role"),
+        },
+      });
+
+      if (!data?.token || !data?.user) {
+        throw new Error(
+          "Invalid registration response from server."
+        );
+      }
+
+      saveAuth(data.token, data.user);
+
+      showMessage(
+        "authMessage",
+        "Registered and logged in successfully.",
+        "success"
+      );
+
+      event.target.reset();
+
+      renderAuthState();
+    } catch (error) {
+      showMessage(
+        "authMessage",
+        getErrorMessage(error),
+        "error"
+      );
+    } finally {
+      setButtonLoading(submitButton, false);
+    }
+  }
+);
+
+getElement("logoutBtn")?.addEventListener(
+  "click",
+  logout
+);
+
+// ============================================================
+// EVENTEE — BROWSE EVENTS
+// ============================================================
+
 async function loadEvents() {
-  const container = document.getElementById("eventsList");
-  container.innerHTML = "Loading...";
+  const container = getElement("eventsList");
+
+  if (!container) return;
+
+  showLoading(container);
+
   try {
-    const data = await api("/api/events", { auth: false });
-    container.innerHTML = "";
-    data.items.forEach((event) => container.appendChild(renderEventCard(event)));
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
+    const data = await api(
+      "/api/events",
+      { auth: false }
+    );
+
+    clearElement(container);
+
+    const events = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.items)
+        ? data.items
+        : [];
+
+    if (!events.length) {
+      container.appendChild(
+        createElement("p", {
+          text: "No events available.",
+        })
+      );
+
+      return;
+    }
+
+    events.forEach((event) => {
+      container.appendChild(
+        renderEventCard(event)
+      );
+    });
+  } catch (error) {
+    showError(container, error);
   }
 }
 
 function renderEventCard(event) {
-  const div = document.createElement("div");
-  div.className = "card";
-  div.innerHTML = `
-    <h3>${event.title}</h3>
-    <p>${event.description}</p>
-    <p>📍 ${event.location}</p>
-    <p>🗓 ${formatDate(event.date)}</p>
-    <p>💰 ${event.price > 0 ? "NGN " + event.price : "Free"}</p>
-    <button class="viewEventBtn">View / Buy ticket</button>
-  `;
-  div.querySelector(".viewEventBtn").addEventListener("click", () => openEventModal(event.id));
-  return div;
+  const card = createElement("div", {
+    className: "card",
+  });
+
+  const title = createElement("h3", {
+    text: event.title,
+  });
+
+  const description = createElement("p", {
+    text: event.description,
+  });
+
+  const location = createElement("p", {
+    text: `📍 ${event.location}`,
+  });
+
+  const date = createElement("p", {
+    text: `🗓 ${formatDate(event.date)}`,
+  });
+
+  const price = createElement("p", {
+    text:
+      Number(event.price) > 0
+        ? `💰 ${formatMoney(event.price)}`
+        : "💰 Free",
+  });
+
+  const button = createElement("button", {
+    text: "View / Buy ticket",
+    attributes: {
+      type: "button",
+    },
+  });
+
+  button.addEventListener("click", () => {
+    openEventModal(event.id);
+  });
+
+  card.append(
+    title,
+    description,
+    location,
+    date,
+    price,
+    button
+  );
+
+  return card;
 }
+
+// ============================================================
+// EVENT DETAILS / PAYMENT / REMINDER
+// ============================================================
 
 async function openEventModal(eventId) {
-  const modal = document.getElementById("eventModal");
-  const body = document.getElementById("eventModalBody");
-  body.innerHTML = "Loading...";
+  const modal = getElement("eventModal");
+  const body = getElement("eventModalBody");
+
+  if (!modal || !body) return;
+
+  clearElement(body);
+
+  body.appendChild(
+    createElement("p", {
+      text: "Loading event...",
+    })
+  );
+
   modal.classList.remove("hidden");
 
   try {
-    const event = await api(`/api/events/${eventId}`, { auth: false });
-    const shareLinks = await api(`/api/events/${eventId}/share`, { auth: false });
+    const [event, shareLinks] = await Promise.all([
+      api(`/api/events/${eventId}`, {
+        auth: false,
+      }),
 
-    body.innerHTML = `
-      <h2>${event.title}</h2>
-      <p>${event.description}</p>
-      <p>📍 ${event.location} &nbsp; 🗓 ${formatDate(event.date)}</p>
-      <p>💰 ${event.price > 0 ? "NGN " + event.price : "Free"}</p>
+      api(`/api/events/${eventId}/share`, {
+        auth: false,
+      }),
+    ]);
 
-      <div class="shareLinks">
-        <strong>Share:</strong><br/>
-        <a href="${shareLinks.twitter}" target="_blank">Twitter</a>
-        <a href="${shareLinks.facebook}" target="_blank">Facebook</a>
-        <a href="${shareLinks.whatsapp}" target="_blank">WhatsApp</a>
-        <a href="${shareLinks.linkedin}" target="_blank">LinkedIn</a>
-        <a href="${shareLinks.telegram}" target="_blank">Telegram</a>
-      </div>
+    clearElement(body);
 
-      <hr/>
-      <button id="buyTicketBtn">Buy ticket (Paystack)</button>
-      <p id="buyMessage" class="message"></p>
+    const title = createElement("h2", {
+      text: event.title,
+    });
 
-      <hr/>
-      <h4>Set a personal reminder</h4>
-      <select id="reminderSelect">
-        <option value="15">15 minutes before</option>
-        <option value="60">1 hour before</option>
-        <option value="1440">1 day before</option>
-        <option value="10080">1 week before</option>
-      </select>
-      <button id="setReminderBtn">Set reminder</button>
-      <p id="reminderMessage" class="message"></p>
-    `;
+    const description = createElement("p", {
+      text: event.description,
+    });
 
-    document.getElementById("buyTicketBtn").addEventListener("click", async () => {
-      try {
-        const result = await api("/api/payments/initialize", {
-          method: "POST",
-          body: { eventId: event.id },
-        });
-        showMessage("buyMessage", "Redirecting to Paystack checkout...", "success");
-        window.open(result.authorizationUrl, "_blank");
-      } catch (err) {
-        showMessage("buyMessage", err.message, "error");
+    const meta = createElement("p", {
+      text:
+        `📍 ${event.location}   ` +
+        `🗓 ${formatDate(event.date)}`,
+    });
+
+    const price = createElement("p", {
+      text:
+        Number(event.price) > 0
+          ? `💰 ${formatMoney(event.price)}`
+          : "💰 Free",
+    });
+
+    // Share section
+    const shareSection = createElement("div", {
+      className: "shareLinks",
+    });
+
+    shareSection.appendChild(
+      createElement("strong", {
+        text: "Share:",
+      })
+    );
+
+    shareSection.appendChild(
+      document.createElement("br")
+    );
+
+    const shareProviders = [
+      ["Twitter", shareLinks?.twitter],
+      ["Facebook", shareLinks?.facebook],
+      ["WhatsApp", shareLinks?.whatsapp],
+      ["LinkedIn", shareLinks?.linkedin],
+      ["Telegram", shareLinks?.telegram],
+    ];
+
+    shareProviders.forEach(([name, url]) => {
+      const link = createExternalLink(name, url);
+
+      if (link) {
+        shareSection.appendChild(link);
       }
     });
 
-    document.getElementById("setReminderBtn").addEventListener("click", async () => {
-      const minutes = Number(document.getElementById("reminderSelect").value);
-      try {
-        await api("/api/notifications/reminders", {
-          method: "POST",
-          body: { eventId: event.id, minutesBeforeEvent: minutes },
-        });
-        showMessage("reminderMessage", "Reminder set!", "success");
-      } catch (err) {
-        showMessage("reminderMessage", err.message, "error");
-      }
-    });
-  } catch (err) {
-    body.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-}
+    // Payment
+    const paymentSection = document.createElement("div");
 
-document.getElementById("closeModalBtn").addEventListener("click", () => {
-  document.getElementById("eventModal").classList.add("hidden");
-});
+    paymentSection.appendChild(
+      document.createElement("hr")
+    );
 
-// ===================== EVENTEE: MY TICKETS =====================
-async function loadMyTickets() {
-  const container = document.getElementById("ticketsList");
-  container.innerHTML = "Loading...";
-  try {
-    const tickets = await api("/api/tickets/mine");
-    container.innerHTML = "";
-    if (!tickets.length) container.innerHTML = "<p>No tickets yet.</p>";
-    tickets.forEach((ticket) => {
-      const div = document.createElement("div");
-      div.className = "card";
-      div.innerHTML = `
-        <h3>${ticket.event.title}</h3>
-        <p>🗓 ${formatDate(ticket.event.date)}</p>
-        <span class="badge ${ticket.status}">${ticket.status}</span>
-        ${ticket.qrCodeImage ? `
-          <img class="qrImage" src="${ticket.qrCodeImage}" alt="QR code" />
-          <button class="copyQrBtn" data-qr="${encodeURIComponent(ticket.qrCodeData)}">Copy QR data (to hand to the event scanner)</button>
-        ` : ""}
-      `;
-      if (ticket.qrCodeImage) {
-        div.querySelector(".copyQrBtn").addEventListener("click", (e) => {
-          const qrData = decodeURIComponent(e.target.dataset.qr);
-          navigator.clipboard.writeText(qrData);
-          e.target.textContent = "Copied!";
-          setTimeout(() => (e.target.textContent = "Copy QR data (to hand to the event scanner)"), 1500);
-        });
-      }
-      container.appendChild(div);
-    });
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-}
-document.getElementById("refreshTicketsBtn").addEventListener("click", loadMyTickets);
-
-// ===================== EVENTEE: MY REMINDERS =====================
-async function loadMyReminders() {
-  const container = document.getElementById("remindersList");
-  container.innerHTML = "Loading...";
-  try {
-    const reminders = await api("/api/notifications/reminders");
-    container.innerHTML = "";
-    if (!reminders.length) container.innerHTML = "<p>No reminders set.</p>";
-    reminders.forEach((r) => {
-      const div = document.createElement("div");
-      div.className = "card";
-      div.innerHTML = `
-        <h3>${r.event.title}</h3>
-        <p>🗓 ${formatDate(r.event.date)}</p>
-        <p>⏰ ${r.minutesBeforeEvent} minutes before</p>
-        <span class="badge ${r.sent ? "SCANNED" : "PENDING"}">${r.sent ? "Sent" : "Scheduled"}</span><br/>
-        <button class="deleteReminderBtn">Cancel</button>
-      `;
-      div.querySelector(".deleteReminderBtn").addEventListener("click", async () => {
-        await api(`/api/notifications/reminders/${r.id}`, { method: "DELETE" });
-        loadMyReminders();
-      });
-      container.appendChild(div);
-    });
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-}
-document.getElementById("refreshRemindersBtn").addEventListener("click", loadMyReminders);
-
-// ===================== CREATOR: MY EVENTS =====================
-async function loadMyEvents() {
-  const container = document.getElementById("myEventsList");
-  container.innerHTML = "Loading...";
-  try {
-    const events = await api("/api/events/mine");
-    container.innerHTML = "";
-    if (!events.length) container.innerHTML = "<p>You haven't created any events yet.</p>";
-    events.forEach((event) => {
-      const div = document.createElement("div");
-      div.className = "card";
-      div.innerHTML = `
-        <h3>${event.title}</h3>
-        <p>🗓 ${formatDate(event.date)}</p>
-        <p>💰 ${event.price > 0 ? "NGN " + event.price : "Free"}</p>
-        <button class="viewAttendeesBtn">View attendees</button>
-      `;
-      div.querySelector(".viewAttendeesBtn").addEventListener("click", () => viewAttendees(event.id, event.title));
-      container.appendChild(div);
-    });
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-}
-
-async function viewAttendees(eventId, title) {
-  const modal = document.getElementById("eventModal");
-  const body = document.getElementById("eventModalBody");
-  body.innerHTML = "Loading...";
-  modal.classList.remove("hidden");
-  try {
-    const attendees = await api(`/api/tickets/event/${eventId}/attendees`);
-    body.innerHTML = `<h2>Attendees: ${title}</h2>`;
-    if (!attendees.length) body.innerHTML += "<p>No one has applied yet.</p>";
-    attendees.forEach((t) => {
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML = `
-        <p><strong>${t.user.name}</strong> (${t.user.email})</p>
-        <span class="badge ${t.status}">${t.status}</span>
-        ${t.status === "PAID" ? `<br/><button class="verifyNowBtn">✅ Verify / check in</button>` : ""}
-        ${t.status === "SCANNED" ? `<p style="font-size:12px;color:var(--muted)">Checked in at ${formatDate(t.scannedAt)}</p>` : ""}
-        <p class="message verifyMsg"></p>
-      `;
-      if (t.status === "PAID") {
-        card.querySelector(".verifyNowBtn").addEventListener("click", async (e) => {
-          try {
-            await api(`/api/tickets/event/${eventId}/scan`, {
-              method: "POST",
-              body: { qrCodeData: t.qrCodeData },
-            });
-            e.target.replaceWith("Checked in!");
-          } catch (err) {
-            const msg = card.querySelector(".verifyMsg");
-            msg.textContent = err.message;
-            msg.className = "message verifyMsg error";
-          }
-        });
-      }
-      body.appendChild(card);
-    });
-  } catch (err) {
-    body.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-}
-
-// ===================== CREATOR: CREATE EVENT =====================
-document.getElementById("createEventForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  const reminder = form.get("defaultReminderMinutesBefore");
-
-  try {
-    await api("/api/events", {
-      method: "POST",
-      body: {
-        title: form.get("title"),
-        description: form.get("description"),
-        location: form.get("location"),
-        date: new Date(form.get("date")).toISOString(),
-        price: Number(form.get("price")),
-        capacity: form.get("capacity") ? Number(form.get("capacity")) : undefined,
-        defaultReminderMinutesBefore: reminder ? Number(reminder) : undefined,
+    const buyButton = createElement("button", {
+      text: "Buy ticket (Paystack)",
+      attributes: {
+        type: "button",
       },
     });
-    showMessage("createEventMessage", "Event created!", "success");
-    e.target.reset();
-    loadMyEvents();
-  } catch (err) {
-    showMessage("createEventMessage", err.message, "error");
-  }
-});
 
-// ===================== CREATOR: SCAN TICKET =====================
-async function loadScanEventOptions() {
-  const select = document.getElementById("scanEventSelect");
-  try {
-    const events = await api("/api/events/mine");
-    select.innerHTML = events.map((e) => `<option value="${e.id}">${e.title}</option>`).join("");
-  } catch (err) {
-    select.innerHTML = `<option>${err.message}</option>`;
+    const buyMessage = createElement("p", {
+      className: "message",
+    });
+
+    buyMessage.id = "buyMessage";
+
+    paymentSection.append(
+      buyButton,
+      buyMessage
+    );
+
+    buyButton.addEventListener(
+      "click",
+      async () => {
+        const popup = window.open(
+          "",
+          "_blank",
+          "noopener,noreferrer"
+        );
+
+        setButtonLoading(
+          buyButton,
+          true,
+          "Preparing payment..."
+        );
+
+        try {
+          const result = await api(
+            "/api/payments/initialize",
+            {
+              method: "POST",
+              body: {
+                eventId: event.id,
+              },
+            }
+          );
+
+          if (
+            !result?.authorizationUrl ||
+            !isValidExternalUrl(
+              result.authorizationUrl
+            )
+          ) {
+            popup?.close();
+
+            throw new Error(
+              "Invalid payment URL returned by server."
+            );
+          }
+
+          if (popup) {
+            popup.location.href =
+              result.authorizationUrl;
+          } else {
+            window.location.href =
+              result.authorizationUrl;
+          }
+
+          showMessage(
+            "buyMessage",
+            "Payment checkout opened.",
+            "success"
+          );
+        } catch (error) {
+          popup?.close();
+
+          showMessage(
+            "buyMessage",
+            getErrorMessage(error),
+            "error"
+          );
+        } finally {
+          setButtonLoading(
+            buyButton,
+            false
+          );
+        }
+      }
+    );
+
+    // Reminder
+    const reminderSection =
+      document.createElement("div");
+
+    reminderSection.appendChild(
+      document.createElement("hr")
+    );
+
+    reminderSection.appendChild(
+      createElement("h4", {
+        text: "Set a personal reminder",
+      })
+    );
+
+    const select = document.createElement("select");
+
+    select.id = "reminderSelect";
+
+    [
+      [15, "15 minutes before"],
+      [60, "1 hour before"],
+      [1440, "1 day before"],
+      [10080, "1 week before"],
+    ].forEach(([value, label]) => {
+      select.appendChild(
+        createElement("option", {
+          text: label,
+          attributes: {
+            value,
+          },
+        })
+      );
+    });
+
+    const reminderButton = createElement(
+      "button",
+      {
+        text: "Set reminder",
+        attributes: {
+          type: "button",
+        },
+      }
+    );
+
+    const reminderMessage = createElement(
+      "p",
+      {
+        className: "message",
+      }
+    );
+
+    reminderMessage.id =
+      "reminderMessage";
+
+    reminderSection.append(
+      select,
+      reminderButton,
+      reminderMessage
+    );
+
+    reminderButton.addEventListener(
+      "click",
+      async () => {
+        const minutes = Number(select.value);
+
+        setButtonLoading(
+          reminderButton,
+          true,
+          "Saving..."
+        );
+
+        try {
+          await api(
+            "/api/notifications/reminders",
+            {
+              method: "POST",
+              body: {
+                eventId: event.id,
+                minutesBeforeEvent: minutes,
+              },
+            }
+          );
+
+          showMessage(
+            "reminderMessage",
+            "Reminder set successfully.",
+            "success"
+          );
+        } catch (error) {
+          showMessage(
+            "reminderMessage",
+            getErrorMessage(error),
+            "error"
+          );
+        } finally {
+          setButtonLoading(
+            reminderButton,
+            false
+          );
+        }
+      }
+    );
+
+    body.append(
+      title,
+      description,
+      meta,
+      price,
+      shareSection,
+      paymentSection,
+      reminderSection
+    );
+  } catch (error) {
+    clearElement(body);
+
+    body.appendChild(
+      createElement("p", {
+        className: "message error",
+        text: getErrorMessage(error),
+      })
+    );
   }
 }
 
-document.getElementById("scanForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  try {
-    const result = await api(`/api/tickets/event/${form.get("eventId")}/scan`, {
-      method: "POST",
-      body: { qrCodeData: form.get("qrCodeData") },
-    });
-    showMessage("scanMessage", `✅ ${result.message} - ${result.ticket.status}`, "success");
-  } catch (err) {
-    showMessage("scanMessage", err.message, "error");
+getElement("closeModalBtn")?.addEventListener(
+  "click",
+  () => {
+    getElement("eventModal")
+      ?.classList.add("hidden");
   }
-});
+);
 
-// ===================== CREATOR: ANALYTICS =====================
-function renderStats(container, stats) {
-  container.innerHTML = "";
-  Object.entries(stats).forEach(([key, value]) => {
-    if (key === "eventId") return;
-    const box = document.createElement("div");
-    box.className = "statBox";
-    const displayValue = typeof value === "number" && key.toLowerCase().includes("rate")
-      ? `${Math.round(value * 100)}%`
-      : value;
-    box.innerHTML = `<div class="value">${displayValue}</div><div class="label">${key}</div>`;
-    container.appendChild(box);
-  });
+// ============================================================
+// EVENTEE — MY TICKETS
+// ============================================================
+
+async function loadMyTickets() {
+  const container = getElement("ticketsList");
+
+  if (!container) return;
+
+  showLoading(container);
+
+  try {
+    const tickets = await api(
+      "/api/tickets/mine"
+    );
+
+    clearElement(container);
+
+    if (!Array.isArray(tickets) || !tickets.length) {
+      container.appendChild(
+        createElement("p", {
+          text: "No tickets yet.",
+        })
+      );
+
+      return;
+    }
+
+    tickets.forEach((ticket) => {
+      const card = createElement("div", {
+        className: "card",
+      });
+
+      card.appendChild(
+        createElement("h3", {
+          text: ticket.event?.title || "Event",
+        })
+      );
+
+      card.appendChild(
+        createElement("p", {
+          text:
+            `🗓 ${formatDate(ticket.event?.date)}`,
+        })
+      );
+
+      card.appendChild(
+        createBadge(ticket.status)
+      );
+
+      if (ticket.qrCodeImage) {
+        const image = createElement("img", {
+          className: "qrImage",
+          attributes: {
+            src: ticket.qrCodeImage,
+            alt: "Ticket QR code",
+            loading: "lazy",
+          },
+        });
+
+        card.appendChild(image);
+
+        const copyButton = createElement(
+          "button",
+          {
+            text: "Copy QR data",
+            attributes: {
+              type: "button",
+            },
+          }
+        );
+
+        copyButton.addEventListener(
+          "click",
+          async () => {
+            try {
+              await navigator.clipboard.writeText(
+                ticket.qrCodeData || ""
+              );
+
+              copyButton.textContent =
+                "Copied!";
+
+              setTimeout(() => {
+                copyButton.textContent =
+                  "Copy QR data";
+              }, 1500);
+            } catch {
+              showMessage(
+                "ticketsMessage",
+                "Unable to copy QR data.",
+                "error"
+              );
+            }
+          }
+        );
+
+        card.appendChild(copyButton);
+      }
+
+      container.appendChild(card);
+    });
+  } catch (error) {
+    showError(container, error);
+  }
+}
+
+getElement("refreshTicketsBtn")
+  ?.addEventListener(
+    "click",
+    loadMyTickets
+  );
+
+// ============================================================
+// EVENTEE — REMINDERS
+// ============================================================
+
+async function loadMyReminders() {
+  const container =
+    getElement("remindersList");
+
+  if (!container) return;
+
+  showLoading(container);
+
+  try {
+    const reminders = await api(
+      "/api/notifications/reminders"
+    );
+
+    clearElement(container);
+
+    if (
+      !Array.isArray(reminders) ||
+      !reminders.length
+    ) {
+      container.appendChild(
+        createElement("p", {
+          text: "No reminders set.",
+        })
+      );
+
+      return;
+    }
+
+    reminders.forEach((reminder) => {
+      const card = createElement("div", {
+        className: "card",
+      });
+
+      card.appendChild(
+        createElement("h3", {
+          text:
+            reminder.event?.title ||
+            "Event",
+        })
+      );
+
+      card.appendChild(
+        createElement("p", {
+          text:
+            `🗓 ${formatDate(
+              reminder.event?.date
+            )}`,
+        })
+      );
+
+      card.appendChild(
+        createElement("p", {
+          text:
+            `⏰ ${reminder.minutesBeforeEvent} minutes before`,
+        })
+      );
+
+      card.appendChild(
+        createBadge(
+          reminder.sent
+            ? "Sent"
+            : "Scheduled"
+        )
+      );
+
+      const deleteButton =
+        createElement("button", {
+          text: "Cancel",
+          attributes: {
+            type: "button",
+          },
+        });
+
+      deleteButton.addEventListener(
+        "click",
+        async () => {
+          setButtonLoading(
+            deleteButton,
+            true,
+            "Cancelling..."
+          );
+
+          try {
+            await api(
+              `/api/notifications/reminders/${reminder.id}`,
+              {
+                method: "DELETE",
+              }
+            );
+
+            await loadMyReminders();
+          } catch (error) {
+            alert(
+              getErrorMessage(error)
+            );
+
+            setButtonLoading(
+              deleteButton,
+              false
+            );
+          }
+        }
+      );
+
+      card.appendChild(deleteButton);
+
+      container.appendChild(card);
+    });
+  } catch (error) {
+    showError(container, error);
+  }
+}
+
+getElement("refreshRemindersBtn")
+  ?.addEventListener(
+    "click",
+    loadMyReminders
+  );
+
+// ============================================================
+// CREATOR — MY EVENTS
+// ============================================================
+
+async function loadMyEvents() {
+  const container =
+    getElement("myEventsList");
+
+  if (!container) return;
+
+  showLoading(container);
+
+  try {
+    const events = await api(
+      "/api/events/mine"
+    );
+
+    clearElement(container);
+
+    if (
+      !Array.isArray(events) ||
+      !events.length
+    ) {
+      container.appendChild(
+        createElement("p", {
+          text:
+            "You haven't created any events yet.",
+        })
+      );
+
+      return;
+    }
+
+    events.forEach((event) => {
+      const card = createElement("div", {
+        className: "card",
+      });
+
+      card.appendChild(
+        createElement("h3", {
+          text: event.title,
+        })
+      );
+
+      card.appendChild(
+        createElement("p", {
+          text:
+            `🗓 ${formatDate(event.date)}`,
+        })
+      );
+
+      card.appendChild(
+        createElement("p", {
+          text:
+            Number(event.price) > 0
+              ? `💰 ${formatMoney(event.price)}`
+              : "💰 Free",
+        })
+      );
+
+      const attendeesButton =
+        createElement("button", {
+          text: "View attendees",
+          attributes: {
+            type: "button",
+          },
+        });
+
+      attendeesButton.addEventListener(
+        "click",
+        () => {
+          viewAttendees(
+            event.id,
+            event.title
+          );
+        }
+      );
+
+      card.appendChild(
+        attendeesButton
+      );
+
+      container.appendChild(card);
+    });
+  } catch (error) {
+    showError(container, error);
+  }
+}
+
+// ============================================================
+// CREATOR — ATTENDEES
+// ============================================================
+
+async function viewAttendees(
+  eventId,
+  title
+) {
+  const modal =
+    getElement("eventModal");
+
+  const body =
+    getElement("eventModalBody");
+
+  if (!modal || !body) return;
+
+  clearElement(body);
+
+  body.appendChild(
+    createElement("p", {
+      text: "Loading attendees...",
+    })
+  );
+
+  modal.classList.remove("hidden");
+
+  try {
+    const attendees = await api(
+      `/api/tickets/event/${eventId}/attendees`
+    );
+
+    clearElement(body);
+
+    body.appendChild(
+      createElement("h2", {
+        text: `Attendees: ${title}`,
+      })
+    );
+
+    if (
+      !Array.isArray(attendees) ||
+      !attendees.length
+    ) {
+      body.appendChild(
+        createElement("p", {
+          text: "No attendees yet.",
+        })
+      );
+
+      return;
+    }
+
+    attendees.forEach((ticket) => {
+      const card = createElement("div", {
+        className: "card",
+      });
+
+      const userName =
+        ticket.user?.name ||
+        "Unknown user";
+
+      const userEmail =
+        ticket.user?.email ||
+        "Unknown email";
+
+      const userInfo =
+        createElement("p");
+
+      const strong =
+        createElement("strong", {
+          text: userName,
+        });
+
+      userInfo.append(
+        strong,
+        document.createTextNode(
+          ` (${userEmail})`
+        )
+      );
+
+      card.appendChild(userInfo);
+
+      card.appendChild(
+        createBadge(ticket.status)
+      );
+
+      if (ticket.status === "PAID") {
+        const verifyButton =
+          createElement("button", {
+            text:
+              "✅ Verify / check in",
+            attributes: {
+              type: "button",
+            },
+          });
+
+        const message =
+          createElement("p", {
+            className:
+              "message verifyMsg",
+          });
+
+        verifyButton.addEventListener(
+          "click",
+          async () => {
+            setButtonLoading(
+              verifyButton,
+              true,
+              "Checking..."
+            );
+
+            try {
+              const result =
+                await api(
+                  `/api/tickets/event/${eventId}/scan`,
+                  {
+                    method: "POST",
+                    body: {
+                      qrCodeData:
+                        ticket.qrCodeData,
+                    },
+                  }
+                );
+
+              verifyButton.replaceWith(
+                createElement("span", {
+                  className:
+                    "message success",
+                  text:
+                    result?.message ||
+                    "Checked in!",
+                })
+              );
+            } catch (error) {
+              message.textContent =
+                getErrorMessage(error);
+
+              message.className =
+                "message verifyMsg error";
+
+              setButtonLoading(
+                verifyButton,
+                false
+              );
+            }
+          }
+        );
+
+        card.appendChild(
+          verifyButton
+        );
+
+        card.appendChild(message);
+      }
+
+      if (
+        ticket.status === "SCANNED" &&
+        ticket.scannedAt
+      ) {
+        card.appendChild(
+          createElement("p", {
+            className: "muted",
+            text:
+              `Checked in at ${formatDate(
+                ticket.scannedAt
+              )}`,
+          })
+        );
+      }
+
+      body.appendChild(card);
+    });
+  } catch (error) {
+    clearElement(body);
+
+    body.appendChild(
+      createElement("p", {
+        className:
+          "message error",
+        text: getErrorMessage(error),
+      })
+    );
+  }
+}
+
+// ============================================================
+// CREATOR — CREATE EVENT
+// ============================================================
+
+getElement("createEventForm")
+  ?.addEventListener(
+    "submit",
+    async (event) => {
+      event.preventDefault();
+
+      const form =
+        new FormData(event.target);
+
+      const submitButton =
+        event.target.querySelector(
+          "button[type='submit']"
+        );
+
+      const reminder =
+        form.get(
+          "defaultReminderMinutesBefore"
+        );
+
+      const priceValue =
+        Number(form.get("price"));
+
+      const capacityValue =
+        form.get("capacity");
+
+      setButtonLoading(
+        submitButton,
+        true,
+        "Creating..."
+      );
+
+      try {
+        await api(
+          "/api/events",
+          {
+            method: "POST",
+            body: {
+              title:
+                String(
+                  form.get("title") || ""
+                ).trim(),
+
+              description:
+                String(
+                  form.get(
+                    "description"
+                  ) || ""
+                ).trim(),
+
+              location:
+                String(
+                  form.get(
+                    "location"
+                  ) || ""
+                ).trim(),
+
+              date:
+                new Date(
+                  form.get("date")
+                ).toISOString(),
+
+              price:
+                Number.isFinite(
+                  priceValue
+                )
+                  ? priceValue
+                  : 0,
+
+              capacity:
+                capacityValue
+                  ? Number(
+                      capacityValue
+                    )
+                  : undefined,
+
+              defaultReminderMinutesBefore:
+                reminder
+                  ? Number(reminder)
+                  : undefined,
+            },
+          }
+        );
+
+        showMessage(
+          "createEventMessage",
+          "Event created successfully.",
+          "success"
+        );
+
+        event.target.reset();
+
+        await loadMyEvents();
+      } catch (error) {
+        showMessage(
+          "createEventMessage",
+          getErrorMessage(error),
+          "error"
+        );
+      } finally {
+        setButtonLoading(
+          submitButton,
+          false
+        );
+      }
+    }
+  );
+
+// ============================================================
+// CREATOR — SCAN TICKET
+// ============================================================
+
+async function loadScanEventOptions() {
+  const select =
+    getElement("scanEventSelect");
+
+  if (!select) return;
+
+  select.disabled = true;
+
+  try {
+    const events =
+      await api("/api/events/mine");
+
+    clearElement(select);
+
+    if (
+      !Array.isArray(events) ||
+      !events.length
+    ) {
+      select.appendChild(
+        createElement("option", {
+          text:
+            "No events available",
+        })
+      );
+
+      return;
+    }
+
+    events.forEach((event) => {
+      select.appendChild(
+        createElement("option", {
+          text: event.title,
+          attributes: {
+            value: event.id,
+          },
+        })
+      );
+    });
+  } catch (error) {
+    clearElement(select);
+
+    select.appendChild(
+      createElement("option", {
+        text: getErrorMessage(error),
+      })
+    );
+  } finally {
+    select.disabled = false;
+  }
+}
+
+getElement("scanForm")
+  ?.addEventListener(
+    "submit",
+    async (event) => {
+      event.preventDefault();
+
+      const form =
+        new FormData(event.target);
+
+      const submitButton =
+        event.target.querySelector(
+          "button[type='submit']"
+        );
+
+      setButtonLoading(
+        submitButton,
+        true,
+        "Verifying..."
+      );
+
+      try {
+        const result =
+          await api(
+            `/api/tickets/event/${form.get(
+              "eventId"
+            )}/scan`,
+            {
+              method: "POST",
+              body: {
+                qrCodeData:
+                  String(
+                    form.get(
+                      "qrCodeData"
+                    ) || ""
+                  ).trim(),
+              },
+            }
+          );
+
+        showMessage(
+          "scanMessage",
+          `✅ ${
+            result?.message ||
+            "Ticket verified."
+          } - ${
+            result?.ticket?.status ||
+            "UPDATED"
+          }`,
+          "success"
+        );
+
+        event.target.reset();
+      } catch (error) {
+        showMessage(
+          "scanMessage",
+          getErrorMessage(error),
+          "error"
+        );
+      } finally {
+        setButtonLoading(
+          submitButton,
+          false
+        );
+      }
+    }
+  );
+
+// ============================================================
+// CREATOR — ANALYTICS
+// ============================================================
+
+function renderStats(
+  container,
+  stats
+) {
+  if (!container) return;
+
+  clearElement(container);
+
+  if (
+    !stats ||
+    typeof stats !== "object"
+  ) {
+    container.appendChild(
+      createElement("p", {
+        text: "No statistics available.",
+      })
+    );
+
+    return;
+  }
+
+  Object.entries(stats).forEach(
+    ([key, value]) => {
+      if (key === "eventId") return;
+
+      const box =
+        createElement("div", {
+          className: "statBox",
+        });
+
+      let displayValue = value;
+
+      if (
+        typeof value === "number" &&
+        key.toLowerCase().includes("rate")
+      ) {
+        displayValue =
+          `${Math.round(
+            value * 100
+          )}%`;
+      }
+
+      box.append(
+        createElement("div", {
+          className: "value",
+          text: displayValue,
+        }),
+
+        createElement("div", {
+          className: "label",
+          text: key,
+        })
+      );
+
+      container.appendChild(box);
+    }
+  );
 }
 
 async function loadGlobalStats() {
-  const container = document.getElementById("globalStats");
-  container.innerHTML = "Loading...";
+  const container =
+    getElement("globalStats");
+
+  if (!container) return;
+
+  showLoading(container);
+
   try {
-    const stats = await api("/api/analytics/global");
-    renderStats(container, stats);
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
+    const stats =
+      await api(
+        "/api/analytics/global"
+      );
+
+    renderStats(
+      container,
+      stats
+    );
+  } catch (error) {
+    showError(container, error);
   }
 }
-document.getElementById("refreshAnalyticsBtn").addEventListener("click", loadGlobalStats);
+
+getElement("refreshAnalyticsBtn")
+  ?.addEventListener(
+    "click",
+    loadGlobalStats
+  );
 
 async function loadAnalyticsEventOptions() {
-  const select = document.getElementById("analyticsEventSelect");
-  try {
-    const events = await api("/api/events/mine");
-    select.innerHTML = events.map((e) => `<option value="${e.id}">${e.title}</option>`).join("");
-  } catch (err) {
-    select.innerHTML = `<option>${err.message}</option>`;
-  }
-}
+  const select =
+    getElement(
+      "analyticsEventSelect"
+    );
 
-document.getElementById("loadEventStatsBtn").addEventListener("click", async () => {
-  const eventId = document.getElementById("analyticsEventSelect").value;
-  const container = document.getElementById("eventStats");
-  container.innerHTML = "Loading...";
-  try {
-    const stats = await api(`/api/analytics/event/${eventId}`);
-    renderStats(container, stats);
-  } catch (err) {
-    container.innerHTML = `<p class="message error">${err.message}</p>`;
-  }
-});
+  if (!select) return;
 
-// ===================== CREATOR: PAYMENTS =====================
-async function loadPayments() {
-  const tbody = document.querySelector("#paymentsTable tbody");
-  tbody.innerHTML = `<tr><td colspan="6">Loading...</td></tr>`;
+  select.disabled = true;
+
   try {
-    const payments = await api("/api/payments/mine");
-    tbody.innerHTML = "";
-    if (!payments.length) tbody.innerHTML = `<tr><td colspan="6">No payments yet.</td></tr>`;
-    payments.forEach((p) => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${p.ticket.event.title}</td>
-        <td>${p.ticket.user.name}</td>
-        <td>${p.currency} ${p.amount}</td>
-        <td><span class="badge ${p.status}">${p.status}</span></td>
-        <td>${p.paystackRef}</td>
-        <td>${p.paidAt ? formatDate(p.paidAt) : "-"}</td>
-      `;
-      tbody.appendChild(tr);
+    const events =
+      await api(
+        "/api/events/mine"
+      );
+
+    clearElement(select);
+
+    if (
+      !Array.isArray(events) ||
+      !events.length
+    ) {
+      select.appendChild(
+        createElement("option", {
+          text:
+            "No events available",
+        })
+      );
+
+      return;
+    }
+
+    events.forEach((event) => {
+      select.appendChild(
+        createElement("option", {
+          text: event.title,
+          attributes: {
+            value: event.id,
+          },
+        })
+      );
     });
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="6" class="message error">${err.message}</td></tr>`;
+  } catch (error) {
+    clearElement(select);
+
+    select.appendChild(
+      createElement("option", {
+        text: getErrorMessage(error),
+      })
+    );
+  } finally {
+    select.disabled = false;
   }
 }
-document.getElementById("refreshPaymentsBtn").addEventListener("click", loadPayments);
 
-// ===================== INIT =====================
+getElement("loadEventStatsBtn")
+  ?.addEventListener(
+    "click",
+    async () => {
+      const select =
+        getElement(
+          "analyticsEventSelect"
+        );
+
+      const container =
+        getElement("eventStats");
+
+      const eventId =
+        select?.value;
+
+      if (!eventId) {
+        showError(
+          container,
+          new Error(
+            "Please select an event."
+          )
+        );
+
+        return;
+      }
+
+      showLoading(container);
+
+      try {
+        const stats =
+          await api(
+            `/api/analytics/event/${eventId}`
+          );
+
+        renderStats(
+          container,
+          stats
+        );
+      } catch (error) {
+        showError(
+          container,
+          error
+        );
+      }
+    }
+  );
+
+// ============================================================
+// CREATOR — PAYMENTS
+// ============================================================
+
+async function loadPayments() {
+  const tbody =
+    document.querySelector(
+      "#paymentsTable tbody"
+    );
+
+  if (!tbody) return;
+
+  clearElement(tbody);
+
+  const loadingRow =
+    document.createElement("tr");
+
+  const loadingCell =
+    createElement("td", {
+      text: "Loading...",
+      attributes: {
+        colspan: 6,
+      },
+    });
+
+  loadingRow.appendChild(
+    loadingCell
+  );
+
+  tbody.appendChild(
+    loadingRow
+  );
+
+  try {
+    const payments =
+      await api(
+        "/api/payments/mine"
+      );
+
+    clearElement(tbody);
+
+    if (
+      !Array.isArray(payments) ||
+      !payments.length
+    ) {
+      const row =
+        document.createElement("tr");
+
+      row.appendChild(
+        createElement("td", {
+          text: "No payments yet.",
+          attributes: {
+            colspan: 6,
+          },
+        })
+      );
+
+      tbody.appendChild(row);
+
+      return;
+    }
+
+    payments.forEach((payment) => {
+      const row =
+        document.createElement("tr");
+
+      const values = [
+        payment.ticket?.event?.title ||
+          "Unknown event",
+
+        payment.ticket?.user?.name ||
+          "Unknown user",
+
+        `${payment.currency || "NGN"} ${
+          payment.amount ?? 0
+        }`,
+
+        payment.status || "UNKNOWN",
+
+        payment.paystackRef ||
+          "-",
+
+        payment.paidAt
+          ? formatDate(
+              payment.paidAt
+            )
+          : "-",
+      ];
+
+      values.forEach(
+        (value, index) => {
+          const cell =
+            document.createElement(
+              "td"
+            );
+
+          if (index === 3) {
+            cell.appendChild(
+              createBadge(value)
+            );
+          } else {
+            cell.textContent =
+              String(value);
+          }
+
+          row.appendChild(cell);
+        }
+      );
+
+      tbody.appendChild(row);
+    });
+  } catch (error) {
+    clearElement(tbody);
+
+    const row =
+      document.createElement("tr");
+
+    row.appendChild(
+      createElement("td", {
+        className:
+          "message error",
+        text:
+          getErrorMessage(error),
+        attributes: {
+          colspan: 6,
+        },
+      })
+    );
+
+    tbody.appendChild(row);
+  }
+}
+
+getElement("refreshPaymentsBtn")
+  ?.addEventListener(
+    "click",
+    loadPayments
+  );
+
+// ============================================================
+// INIT
+// ============================================================
+
 renderAuthState();
