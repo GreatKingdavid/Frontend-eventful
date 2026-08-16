@@ -123,9 +123,15 @@
 
     <div id="scanTab" class="tabPane">
       <h2>Scan a ticket QR code</h2>
+      <p style="font-size:13px;color:var(--muted);max-width:420px;">
+        For a real check-in desk: scan the attendee's QR code with any phone QR
+        scanner app, then paste the text it reads here. (For testing solo, it's
+        easier to use the "Verify / check in" button under each attendee on the
+        <strong>My events</strong> tab instead.)
+      </p>
       <form id="scanForm">
         <select id="scanEventSelect" name="eventId" required></select>
-        <textarea name="qrCodeData" placeholder="Paste scanned QR code data here" required></textarea>
+        <textarea name="qrCodeData" placeholder="Paste scanned QR code text here" required></textarea>
         <button type="submit">Verify ticket</button>
       </form>
       <p id="scanMessage" class="message"></p>

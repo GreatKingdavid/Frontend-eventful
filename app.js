@@ -1,5 +1,5 @@
 // ===================== STATE =====================
-let API_BASE = localStorage.getItem("eventful_api_base") || "http://localhost:4000";
+let API_BASE = localStorage.getItem("eventful_api_base") || "https://third-semester-exam-eventful.onrender.com";
 let token = localStorage.getItem("eventful_token") || null;
 let currentUser = JSON.parse(localStorage.getItem("eventful_user") || "null");
 
@@ -264,8 +264,19 @@ async function loadMyTickets() {
         <h3>${ticket.event.title}</h3>
         <p>🗓 ${formatDate(ticket.event.date)}</p>
         <span class="badge ${ticket.status}">${ticket.status}</span>
-        ${ticket.qrCodeImage ? `<img class="qrImage" src="${ticket.qrCodeImage}" alt="QR code" />` : ""}
+        ${ticket.qrCodeImage ? `
+          <img class="qrImage" src="${ticket.qrCodeImage}" alt="QR code" />
+          <button class="copyQrBtn" data-qr="${encodeURIComponent(ticket.qrCodeData)}">Copy QR data (to hand to the event scanner)</button>
+        ` : ""}
       `;
+      if (ticket.qrCodeImage) {
+        div.querySelector(".copyQrBtn").addEventListener("click", (e) => {
+          const qrData = decodeURIComponent(e.target.dataset.qr);
+          navigator.clipboard.writeText(qrData);
+          e.target.textContent = "Copied!";
+          setTimeout(() => (e.target.textContent = "Copy QR data (to hand to the event scanner)"), 1500);
+        });
+      }
       container.appendChild(div);
     });
   } catch (err) {
@@ -339,12 +350,31 @@ async function viewAttendees(eventId, title) {
     body.innerHTML = `<h2>Attendees: ${title}</h2>`;
     if (!attendees.length) body.innerHTML += "<p>No one has applied yet.</p>";
     attendees.forEach((t) => {
-      body.innerHTML += `
-        <div class="card">
-          <p><strong>${t.user.name}</strong> (${t.user.email})</p>
-          <span class="badge ${t.status}">${t.status}</span>
-        </div>
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `
+        <p><strong>${t.user.name}</strong> (${t.user.email})</p>
+        <span class="badge ${t.status}">${t.status}</span>
+        ${t.status === "PAID" ? `<br/><button class="verifyNowBtn">✅ Verify / check in</button>` : ""}
+        ${t.status === "SCANNED" ? `<p style="font-size:12px;color:var(--muted)">Checked in at ${formatDate(t.scannedAt)}</p>` : ""}
+        <p class="message verifyMsg"></p>
       `;
+      if (t.status === "PAID") {
+        card.querySelector(".verifyNowBtn").addEventListener("click", async (e) => {
+          try {
+            await api(`/api/tickets/event/${eventId}/scan`, {
+              method: "POST",
+              body: { qrCodeData: t.qrCodeData },
+            });
+            e.target.replaceWith("Checked in!");
+          } catch (err) {
+            const msg = card.querySelector(".verifyMsg");
+            msg.textContent = err.message;
+            msg.className = "message verifyMsg error";
+          }
+        });
+      }
+      body.appendChild(card);
     });
   } catch (err) {
     body.innerHTML = `<p class="message error">${err.message}</p>`;
