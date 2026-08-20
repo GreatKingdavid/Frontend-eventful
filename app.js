@@ -19,7 +19,7 @@ const DEFAULT_API_BASE = isLocalhost
   ? LOCAL_API_BASE
   : PRODUCTION_API_BASE;
 
-const API_TIMEOUT_MS = 15000;
+const API_TIMEOUT_MS = 45000;
 
 const STORAGE_KEYS = {
   API_BASE: "eventful_api_base",
