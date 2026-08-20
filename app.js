@@ -860,99 +860,162 @@ async function openEventModal(eventId) {
     });
 
     // Payment
-    const paymentSection = document.createElement("div");
+    // Payment
+const paymentSection = document.createElement("div");
 
-    paymentSection.appendChild(
-      document.createElement("hr")
-    );
+paymentSection.appendChild(
+  document.createElement("hr")
+);
 
-    const buyButton = createElement("button", {
-      text: "Buy ticket (Paystack)",
-      attributes: {
-        type: "button",
-      },
-    });
+const isFreeEvent = Number(event.price) <= 0;
 
-    const buyMessage = createElement("p", {
-      className: "message",
-    });
+const buyButton = createElement("button", {
+  text: isFreeEvent
+    ? "Get free ticket"
+    : "Buy ticket (Paystack)",
+  attributes: {
+    type: "button",
+  },
+});
 
-    buyMessage.id = "buyMessage";
+const buyMessage = createElement("p", {
+  className: "message",
+});
 
-    paymentSection.append(
+buyMessage.id = "buyMessage";
+
+paymentSection.append(
+  buyButton,
+  buyMessage
+);
+
+buyButton.addEventListener(
+  "click",
+  async () => {
+    let popup = null;
+
+    // Only open Paystack popup for paid events.
+    if (!isFreeEvent) {
+      popup = window.open(
+        "",
+        "_blank",
+        "noopener,noreferrer"
+      );
+    }
+
+    setButtonLoading(
       buyButton,
-      buyMessage
+      true,
+      isFreeEvent
+        ? "Getting ticket..."
+        : "Preparing payment..."
     );
 
-    buyButton.addEventListener(
-      "click",
-      async () => {
-        const popup = window.open(
-          "",
-          "_blank",
-          "noopener,noreferrer"
+    try {
+      const result = await api(
+        "/api/payments/initialize",
+        {
+          method: "POST",
+          body: {
+            eventId: event.id,
+          },
+        }
+      );
+
+      // ================================
+      // FREE EVENT
+      // ================================
+      if (result?.free === true) {
+        popup?.close();
+
+        showMessage(
+          "buyMessage",
+          "Free ticket issued successfully!",
+          "success"
         );
 
-        setButtonLoading(
-          buyButton,
-          true,
-          "Preparing payment..."
-        );
+        buyButton.textContent = "Ticket Issued";
+        buyButton.disabled = true;
 
-        try {
-          const result = await api(
-            "/api/payments/initialize",
-            {
-              method: "POST",
-              body: {
-                eventId: event.id,
-              },
-            }
+        // Show QR code returned by backend.
+        if (result.qrCodeImage) {
+          const qrContainer =
+            document.createElement("div");
+
+          const qrTitle =
+            document.createElement("h4");
+
+          qrTitle.textContent =
+            "Your Ticket QR Code";
+
+          const qrImage =
+            document.createElement("img");
+
+          qrImage.src = result.qrCodeImage;
+          qrImage.alt = "Event ticket QR code";
+
+          qrImage.style.maxWidth = "250px";
+          qrImage.style.display = "block";
+          qrImage.style.margin = "10px auto";
+
+          qrContainer.append(
+            qrTitle,
+            qrImage
           );
 
-          if (
-            !result?.authorizationUrl ||
-            !isValidExternalUrl(
-              result.authorizationUrl
-            )
-          ) {
-            popup?.close();
-
-            throw new Error(
-              "Invalid payment URL returned by server."
-            );
-          }
-
-          if (popup) {
-            popup.location.href =
-              result.authorizationUrl;
-          } else {
-            window.location.href =
-              result.authorizationUrl;
-          }
-
-          showMessage(
-            "buyMessage",
-            "Payment checkout opened.",
-            "success"
-          );
-        } catch (error) {
-          popup?.close();
-
-          showMessage(
-            "buyMessage",
-            getErrorMessage(error),
-            "error"
-          );
-        } finally {
-          setButtonLoading(
-            buyButton,
-            false
+          paymentSection.appendChild(
+            qrContainer
           );
         }
-      }
-    );
 
+        return;
+      }
+
+      // ================================
+      // PAID EVENT
+      // ================================
+      if (
+        !result?.authorizationUrl ||
+        !isValidExternalUrl(
+          result.authorizationUrl
+        )
+      ) {
+        popup?.close();
+
+        throw new Error(
+          "Invalid payment URL returned by server."
+        );
+      }
+
+      if (popup) {
+        popup.location.href =
+          result.authorizationUrl;
+      } else {
+        window.location.href =
+          result.authorizationUrl;
+      }
+
+      showMessage(
+        "buyMessage",
+        "Payment checkout opened.",
+        "success"
+      );
+    } catch (error) {
+      popup?.close();
+
+      showMessage(
+        "buyMessage",
+        getErrorMessage(error),
+        "error"
+      );
+    } finally {
+      setButtonLoading(
+        buyButton,
+        false
+      );
+    }
+  }
+);
     // Reminder
     const reminderSection =
       document.createElement("div");
